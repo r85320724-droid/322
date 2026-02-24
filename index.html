@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEON PONY - !משחק שמעיף את הפוני</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  overflow: hidden;
+  font-family: 'Courier New', monospace;
+  cursor: none;
+}
+canvas {
+  display: block;
+}
+#ui {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 10;
+}
+#score {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  color: #0ff;
+  font-size: 28px;
+  font-weight: bold;
+  text-shadow: 0 0 20px #0ff, 0 0 40px #0ff;
+  z-index: 10;
+  font-family: 'Courier New', monospace;
+}
+#combo {
+  position: fixed;
+  top: 60px;
+  right: 20px;
+  color: #f0f;
+  font-size: 20px;
+  font-weight: bold;
+  text-shadow: 0 0 15px #f0f;
+  z-index: 10;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+#speed-indicator {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  color: #ff0;
+  font-size: 16px;
+  text-shadow: 0 0 10px #ff0;
+  z-index: 10;
+}
+#start-screen {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  background: rgba(0,0,0,0.85);
+}
+#start-screen h1 {
+  font-size: 72px;
+  color: #fff;
+  text-shadow: 0 0 30px #f0f, 0 0 60px #0ff, 0 0 90px #ff0;
+  margin-bottom: 10px;
+  animation: titlePulse 2s ease-in-out infinite;
+  letter-spacing: 8px;
+}
+#start-screen .subtitle {
+  font-size: 24px;
+  color: #0ff;
+  text-shadow: 0 0 20px #0ff;
+  margin-bottom: 50px;
+  direction: rtl;
+}
+#start-screen .instructions {
+  color: #aaa;
+  font-size: 16px;
+  margin-bottom: 40px;
+  text-align: center;
+  line-height: 2;
+  direction: rtl;
+}
+#start-screen .start-btn {
+  font-size: 32px;
+  color: #0f0;
+  text-shadow: 0 0 20px #0f0, 0 0 40px #0f0;
+  animation: blink 1s ease-in-out infinite;
+  cursor: pointer;
+  pointer-events: all;
+}
+#game-over {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  background: rgba(0,0,0,0.9);
+}
+#game-over h2 {
+  font-size: 56px;
+  color: #f00;
+  text-shadow: 0 0 30px #f00, 0 0 60px #f00;
+  margin-bottom: 20px;
+}
+#game-over .final-score {
+  font-size: 36px;
+  color: #0ff;
+  text-shadow: 0 0 20px #0ff;
+  margin-bottom: 10px;
+}
+#game-over .high-score {
+  font-size: 22px;
+  color: #ff0;
+  text-shadow: 0 0 15px #ff0;
+  margin-bottom: 40px;
+}
+#game-over .restart-btn {
+  font-size: 28px;
+  color: #0f0;
+  text-shadow: 0 0 20px #0f0;
+  animation: blink 1s ease-in-out infinite;
+  cursor: pointer;
+  pointer-events: all;
+}
+@keyframes titlePulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="score">0</div>
+<div id="combo"></div>
+<div id="speed-indicator"></div>
+
+<div id="start-screen">
+  <h1>NEON PONY</h1>
+  <div class="subtitle">! המשחק שמעיף את הפוני</div>
+  <div class="instructions">
+    עכבר / מגע - הזזת הפוני<br>
+    SPACE / קליק - טורבו בוסט<br>
+    אסוף כוכבות, התחמק ממכשולים<br>
+    ככל שתשרוד יותר - המהירות עולה
+  </div>
+  <div class="start-btn" onclick="startGame()">[ לחץ להתחלה ]</div>
+</div>
+
+<div id="game-over">
+  <h2>GAME OVER</h2>
+  <div class="final-score" id="final-score"></div>
+  <div class="high-score" id="high-score"></div>
+  <div class="restart-btn" onclick="startGame()">[ שחק שוב ]</div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Audio
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playTone(freq, duration, type = 'sine', vol = 0.15) {
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+function playCollect() {
+  playTone(880, 0.1, 'sine', 0.2);
+  setTimeout(() => playTone(1100, 0.15, 'sine', 0.15), 50);
+  setTimeout(() => playTone(1320, 0.2, 'sine', 0.1), 100);
+}
+
+function playHit() {
+  playTone(100, 0.4, 'sawtooth', 0.3);
+  playTone(80, 0.5, 'square', 0.2);
+}
+
+function playBoost() {
+  for (let i = 0; i < 5; i++) {
+    setTimeout(() => playTone(200 + i * 100, 0.15, 'sawtooth', 0.08), i * 30);
+  }
+}
+
+// Game state
+let gameState = 'menu'; // menu, playing, over
+let score = 0;
+let highScore = parseInt(localStorage.getItem('ponyHighScore') || '0');
+let combo = 0;
+let comboTimer = 0;
+let gameSpeed = 1;
+let shakeX = 0, shakeY = 0;
+let shakeIntensity = 0;
+let mouseX = W / 2, mouseY = H / 2;
+let boosting = false;
+let boostEnergy = 100;
+let frameCount = 0;
+
+// Pony
+const pony = {
+  x: 0, y: 0,
+  targetX: 0, targetY: 0,
+  size: 30,
+  angle: 0,
+  trail: [],
+  invincible: 0,
+  color: '#f0f',
+};
+
+// Particles
+let particles = [];
+let stars = [];
+let obstacles = [];
+let collectibles = [];
+let bgStars = [];
+let flashAlpha = 0;
+
+// Init background stars
+function initBgStars() {
+  bgStars = [];
+  for (let i = 0; i < 200; i++) {
+    bgStars.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      size: Math.random() * 2 + 0.5,
+      speed: Math.random() * 2 + 0.5,
+      brightness: Math.random(),
+    });
+  }
+}
+
+function spawnParticles(x, y, color, count, speed = 5, life = 40) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const spd = Math.random() * speed + 1;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      life: Math.random() * life + life / 2,
+      maxLife: life,
+      color,
+      size: Math.random() * 4 + 2,
+    });
+  }
+}
+
+function spawnExplosion(x, y) {
+  const colors = ['#f00', '#ff0', '#f80', '#f0f', '#0ff'];
+  for (let i = 0; i < 80; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const spd = Math.random() * 12 + 2;
+    const color = colors[Math.floor(Math.random() * colors.length)];
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      life: Math.random() * 60 + 30,
+      maxLife: 60,
+      color,
+      size: Math.random() * 6 + 2,
+    });
+  }
+  // Ring effect
+  for (let i = 0; i < 36; i++) {
+    const angle = (i / 36) * Math.PI * 2;
+    const spd = 8;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      life: 30,
+      maxLife: 30,
+      color: '#fff',
+      size: 3,
+    });
+  }
+}
+
+function spawnCollectible() {
+  const types = ['star', 'gem', 'bolt'];
+  const type = types[Math.floor(Math.random() * types.length)];
+  const side = Math.random() > 0.5;
+  collectibles.push({
+    x: side ? -30 : W + 30,
+    y: Math.random() * (H - 100) + 50,
+    vx: (side ? 1 : -1) * (Math.random() * 2 + 1) * gameSpeed,
+    vy: Math.sin(Math.random() * Math.PI * 2) * 0.5,
+    type,
+    size: 18,
+    angle: 0,
+    glow: 0,
+    value: type === 'star' ? 10 : type === 'gem' ? 25 : 50,
+    color: type === 'star' ? '#ff0' : type === 'gem' ? '#0ff' : '#f80',
+  });
+}
+
+function spawnObstacle() {
+  const types = ['meteor', 'laser', 'spiral'];
+  const type = types[Math.floor(Math.random() * Math.min(types.length, 1 + Math.floor(gameSpeed)))];
+
+  if (type === 'meteor') {
+    const side = Math.floor(Math.random() * 4);
+    let x, y, vx, vy;
+    if (side === 0) { x = -40; y = Math.random() * H; vx = Math.random() * 3 + 2; vy = (Math.random() - 0.5) * 3; }
+    else if (side === 1) { x = W + 40; y = Math.random() * H; vx = -(Math.random() * 3 + 2); vy = (Math.random() - 0.5) * 3; }
+    else if (side === 2) { x = Math.random() * W; y = -40; vx = (Math.random() - 0.5) * 3; vy = Math.random() * 3 + 2; }
+    else { x = Math.random() * W; y = H + 40; vx = (Math.random() - 0.5) * 3; vy = -(Math.random() * 3 + 2); }
+    obstacles.push({
+      type: 'meteor',
+      x, y,
+      vx: vx * gameSpeed,
+      vy: vy * gameSpeed,
+      size: Math.random() * 20 + 20,
+      angle: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() - 0.5) * 0.1,
+      color: `hsl(${Math.random() * 30 + 10}, 100%, 50%)`,
+      trail: [],
+    });
+  } else if (type === 'laser') {
+    const horizontal = Math.random() > 0.5;
+    const pos = Math.random() * (horizontal ? H : W);
+    obstacles.push({
+      type: 'laser',
+      horizontal,
+      pos,
+      warning: 60,
+      active: 0,
+      duration: 40,
+      width: 6,
+    });
+  } else if (type === 'spiral') {
+    obstacles.push({
+      type: 'spiral',
+      x: Math.random() * W,
+      y: Math.random() * H,
+      angle: 0,
+      radius: 0,
+      maxRadius: 120,
+      life: 180,
+      speed: 0.08 * gameSpeed,
+      bullets: [],
+    });
+  }
+}
+
+function drawPony(x, y) {
+  const t = frameCount * 0.05;
+  const hue = (frameCount * 3) % 360;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Glow
+  const glowSize = boosting ? 60 : 35;
+  const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, glowSize);
+  gradient.addColorStop(0, boosting ? 'rgba(255,255,0,0.4)' : `hsla(${hue}, 100%, 70%, 0.3)`);
+  gradient.addColorStop(1, 'transparent');
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.arc(0, 0, glowSize, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Body
+  ctx.fillStyle = `hsl(${hue}, 100%, 70%)`;
+  ctx.shadowColor = `hsl(${hue}, 100%, 70%)`;
+  ctx.shadowBlur = 20;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 28, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Head
+  ctx.beginPath();
+  ctx.ellipse(22, -10, 14, 12, 0.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Horn
+  ctx.strokeStyle = '#fff';
+  ctx.shadowColor = '#fff';
+  ctx.shadowBlur = 15;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(30, -18);
+  ctx.lineTo(40, -35);
+  ctx.stroke();
+
+  // Horn sparkle
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(40, -35, 3 + Math.sin(t * 3) * 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eye
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(28, -12, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.arc(29, -12, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(30, -13, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ear
+  ctx.fillStyle = `hsl(${hue}, 100%, 70%)`;
+  ctx.shadowColor = `hsl(${hue}, 100%, 70%)`;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(20, -18);
+  ctx.lineTo(16, -30);
+  ctx.lineTo(26, -20);
+  ctx.closePath();
+  ctx.fill();
+
+  // Mane (rainbow flowing)
+  ctx.shadowBlur = 8;
+  const maneColors = ['#f00', '#f80', '#ff0', '#0f0', '#0ff', '#f0f'];
+  for (let i = 0; i < 6; i++) {
+    ctx.strokeStyle = maneColors[i];
+    ctx.shadowColor = maneColors[i];
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(10, -15 + i * 2);
+    for (let j = 0; j < 5; j++) {
+      const px = 10 - j * 10 - (boosting ? j * 5 : 0);
+      const py = -15 + i * 2 + Math.sin(t * 3 + j * 0.5 + i * 0.3) * (4 + j * 2);
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Tail (rainbow flowing)
+  for (let i = 0; i < 6; i++) {
+    ctx.strokeStyle = maneColors[i];
+    ctx.shadowColor = maneColors[i];
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-25, -2 + i * 3);
+    for (let j = 0; j < 6; j++) {
+      const px = -25 - j * 10 - (boosting ? j * 6 : 0);
+      const py = -2 + i * 3 + Math.sin(t * 3 + j * 0.4 + i * 0.3) * (5 + j * 3);
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Legs (animated)
+  ctx.strokeStyle = `hsl(${hue}, 100%, 65%)`;
+  ctx.shadowColor = `hsl(${hue}, 100%, 65%)`;
+  ctx.shadowBlur = 8;
+  ctx.lineWidth = 4;
+  const legAnim = Math.sin(t * 8) * 8;
+  // Front legs
+  ctx.beginPath();
+  ctx.moveTo(15, 15);
+  ctx.lineTo(18, 30 + legAnim);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(8, 15);
+  ctx.lineTo(5, 30 - legAnim);
+  ctx.stroke();
+  // Back legs
+  ctx.beginPath();
+  ctx.moveTo(-15, 15);
+  ctx.lineTo(-12, 30 - legAnim);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-22, 15);
+  ctx.lineTo(-25, 30 + legAnim);
+  ctx.stroke();
+
+  // Hooves sparkle
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = '#fff';
+  ctx.shadowBlur = 10;
+  if (boosting) {
+    [{ x: 18, y: 30 + legAnim }, { x: 5, y: 30 - legAnim }, { x: -12, y: 30 - legAnim }, { x: -25, y: 30 + legAnim }].forEach(h => {
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  // Wings
+  ctx.fillStyle = `hsla(${hue + 60}, 100%, 80%, 0.6)`;
+  ctx.shadowColor = `hsl(${hue + 60}, 100%, 80%)`;
+  ctx.shadowBlur = 15;
+  const wingFlap = Math.sin(t * 6) * 15;
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.quadraticCurveTo(-15, -35 - wingFlap, -5, -45 - wingFlap);
+  ctx.quadraticCurveTo(5, -35 - wingFlap, 0, -8);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-5, -5);
+  ctx.quadraticCurveTo(-25, -28 - wingFlap, -15, -40 - wingFlap);
+  ctx.quadraticCurveTo(-5, -28 - wingFlap, -5, -5);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Invincibility flash
+  if (pony.invincible > 0 && Math.floor(frameCount / 4) % 2 === 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.3;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 45, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawStar(x, y, size, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(frameCount * 0.05);
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 20;
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const angle = (i * 4 * Math.PI) / 5 - Math.PI / 2;
+    const method = i === 0 ? 'moveTo' : 'lineTo';
+    ctx[method](Math.cos(angle) * size, Math.sin(angle) * size);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawGem(x, y, size, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.sin(frameCount * 0.03) * 0.3);
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 25;
+  ctx.beginPath();
+  ctx.moveTo(0, -size);
+  ctx.lineTo(size * 0.8, 0);
+  ctx.lineTo(0, size);
+  ctx.lineTo(-size * 0.8, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawBolt(x, y, size, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 20;
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.3, -size);
+  ctx.lineTo(size * 0.5, -size * 0.15);
+  ctx.lineTo(0, -size * 0.15);
+  ctx.lineTo(size * 0.3, size);
+  ctx.lineTo(-size * 0.5, size * 0.15);
+  ctx.lineTo(0, size * 0.15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawMeteor(obs) {
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+  ctx.rotate(obs.angle);
+
+  // Trail
+  ctx.shadowBlur = 0;
+  for (let i = obs.trail.length - 1; i >= 0; i--) {
+    const t = obs.trail[i];
+    const alpha = i / obs.trail.length * 0.5;
+    ctx.fillStyle = `rgba(255, 100, 0, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(t.x - obs.x, t.y - obs.y, obs.size * (i / obs.trail.length) * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Body
+  ctx.fillStyle = obs.color;
+  ctx.shadowColor = obs.color;
+  ctx.shadowBlur = 15;
+
+  // Rocky shape
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const r = obs.size * (0.8 + Math.sin(i * 3.7) * 0.2);
+    const method = i === 0 ? 'moveTo' : 'lineTo';
+    ctx[method](Math.cos(angle) * r, Math.sin(angle) * r);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner detail
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.arc(obs.size * 0.2, -obs.size * 0.1, obs.size * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(-obs.size * 0.3, obs.size * 0.2, obs.size * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawLaser(obs) {
+  if (obs.warning > 0) {
+    // Warning line
+    ctx.save();
+    const alpha = Math.sin(frameCount * 0.3) * 0.3 + 0.3;
+    ctx.strokeStyle = `rgba(255, 0, 0, ${alpha})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 10]);
+    ctx.beginPath();
+    if (obs.horizontal) {
+      ctx.moveTo(0, obs.pos);
+      ctx.lineTo(W, obs.pos);
+    } else {
+      ctx.moveTo(obs.pos, 0);
+      ctx.lineTo(obs.pos, H);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Warning text
+    ctx.fillStyle = `rgba(255, 0, 0, ${alpha + 0.2})`;
+    ctx.font = 'bold 14px Courier New';
+    ctx.textAlign = 'center';
+    if (obs.horizontal) {
+      ctx.fillText('! WARNING !', W / 2, obs.pos - 10);
+    } else {
+      ctx.save();
+      ctx.translate(obs.pos - 10, H / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText('! WARNING !', 0, 0);
+      ctx.restore();
+    }
+  } else if (obs.active > 0) {
+    // Active laser beam
+    ctx.save();
+    const intensity = Math.min(1, obs.active / 5);
+
+    // Core
+    ctx.strokeStyle = '#fff';
+    ctx.shadowColor = '#f00';
+    ctx.shadowBlur = 30;
+    ctx.lineWidth = obs.width * intensity;
+    ctx.beginPath();
+    if (obs.horizontal) {
+      ctx.moveTo(0, obs.pos);
+      ctx.lineTo(W, obs.pos);
+    } else {
+      ctx.moveTo(obs.pos, 0);
+      ctx.lineTo(obs.pos, H);
+    }
+    ctx.stroke();
+
+    // Outer glow
+    ctx.strokeStyle = `rgba(255, 0, 0, 0.5)`;
+    ctx.lineWidth = obs.width * 4 * intensity;
+    ctx.shadowBlur = 50;
+    ctx.beginPath();
+    if (obs.horizontal) {
+      ctx.moveTo(0, obs.pos);
+      ctx.lineTo(W, obs.pos);
+    } else {
+      ctx.moveTo(obs.pos, 0);
+      ctx.lineTo(obs.pos, H);
+    }
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+function startGame() {
+  audioCtx.resume();
+  document.getElementById('start-screen').style.display = 'none';
+  document.getElementById('game-over').style.display = 'none';
+
+  gameState = 'playing';
+  score = 0;
+  combo = 0;
+  comboTimer = 0;
+  gameSpeed = 1;
+  boostEnergy = 100;
+  pony.x = W / 2;
+  pony.y = H / 2;
+  pony.targetX = W / 2;
+  pony.targetY = H / 2;
+  pony.trail = [];
+  pony.invincible = 120;
+  particles = [];
+  obstacles = [];
+  collectibles = [];
+  shakeIntensity = 0;
+  flashAlpha = 0;
+
+  initBgStars();
+}
+
+function gameOver() {
+  gameState = 'over';
+  spawnExplosion(pony.x, pony.y);
+  playHit();
+  shakeIntensity = 25;
+  flashAlpha = 1;
+
+  if (score > highScore) {
+    highScore = score;
+    localStorage.setItem('ponyHighScore', highScore.toString());
+  }
+
+  document.getElementById('final-score').textContent = `${score} :ניקוד`;
+  document.getElementById('high-score').textContent = `${highScore} :שיא`;
+
+  setTimeout(() => {
+    document.getElementById('game-over').style.display = 'flex';
+  }, 1000);
+}
+
+function dist(x1, y1, x2, y2) {
+  return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
+}
+
+function update() {
+  frameCount++;
+
+  if (gameState !== 'playing') return;
+
+  // Speed increases over time
+  gameSpeed = 1 + score / 500;
+
+  // Smooth pony movement
+  const ease = boosting ? 0.2 : 0.1;
+  pony.x += (pony.targetX - pony.x) * ease;
+  pony.y += (pony.targetY - pony.y) * ease;
+
+  // Trail
+  pony.trail.unshift({ x: pony.x, y: pony.y, hue: (frameCount * 3) % 360 });
+  if (pony.trail.length > (boosting ? 40 : 20)) pony.trail.pop();
+
+  // Boost energy
+  if (boosting && boostEnergy > 0) {
+    boostEnergy -= 1;
+    if (boostEnergy <= 0) boosting = false;
+    // Boost particles
+    if (frameCount % 2 === 0) {
+      spawnParticles(pony.x - 20, pony.y, '#ff0', 2, 3, 15);
+    }
+  } else if (!boosting && boostEnergy < 100) {
+    boostEnergy += 0.3;
+  }
+
+  // Invincibility timer
+  if (pony.invincible > 0) pony.invincible--;
+
+  // Combo timer
+  if (comboTimer > 0) {
+    comboTimer--;
+    if (comboTimer === 0) combo = 0;
+  }
+
+  // Spawn collectibles
+  if (frameCount % Math.max(30, Math.floor(80 - gameSpeed * 10)) === 0) {
+    spawnCollectible();
+  }
+
+  // Spawn obstacles
+  if (frameCount % Math.max(20, Math.floor(90 - gameSpeed * 12)) === 0) {
+    spawnObstacle();
+  }
+
+  // Score from survival
+  if (frameCount % 10 === 0) {
+    score += Math.floor(gameSpeed);
+  }
+
+  // Update particles
+  particles = particles.filter(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vx *= 0.98;
+    p.vy *= 0.98;
+    p.life--;
+    return p.life > 0;
+  });
+
+  // Update bg stars
+  bgStars.forEach(s => {
+    s.x -= s.speed * gameSpeed * (boosting ? 3 : 1);
+    if (s.x < 0) {
+      s.x = W;
+      s.y = Math.random() * H;
+    }
+  });
+
+  // Update collectibles
+  collectibles = collectibles.filter(c => {
+    c.x += c.vx;
+    c.y += Math.sin(frameCount * 0.05 + c.x * 0.01) * 1;
+    c.angle += 0.05;
+    c.glow = Math.sin(frameCount * 0.1) * 0.3 + 0.7;
+
+    // Collision with pony
+    if (dist(c.x, c.y, pony.x, pony.y) < pony.size + c.size) {
+      const multiplier = Math.max(1, combo);
+      score += c.value * multiplier;
+      combo++;
+      comboTimer = 120;
+      playCollect();
+      spawnParticles(c.x, c.y, c.color, 15, 4, 25);
+
+      if (combo >= 5) {
+        flashAlpha = 0.3;
+      }
+
+      return false;
+    }
+
+    return c.x > -50 && c.x < W + 50;
+  });
+
+  // Update obstacles
+  obstacles = obstacles.filter(obs => {
+    if (obs.type === 'meteor') {
+      obs.trail.unshift({ x: obs.x, y: obs.y });
+      if (obs.trail.length > 10) obs.trail.pop();
+
+      obs.x += obs.vx;
+      obs.y += obs.vy;
+      obs.angle += obs.rotSpeed;
+
+      // Collision
+      if (pony.invincible <= 0 && dist(obs.x, obs.y, pony.x, pony.y) < pony.size + obs.size * 0.7) {
+        gameOver();
+        return false;
+      }
+
+      return obs.x > -80 && obs.x < W + 80 && obs.y > -80 && obs.y < H + 80;
+    }
+
+    if (obs.type === 'laser') {
+      if (obs.warning > 0) {
+        obs.warning--;
+        return true;
+      }
+
+      obs.active++;
+
+      // Collision during active phase
+      if (obs.active > 2 && obs.active < obs.duration && pony.invincible <= 0) {
+        if (obs.horizontal && Math.abs(pony.y - obs.pos) < obs.width * 3) {
+          gameOver();
+          return false;
+        }
+        if (!obs.horizontal && Math.abs(pony.x - obs.pos) < obs.width * 3) {
+          gameOver();
+          return false;
+        }
+      }
+
+      return obs.active < obs.duration;
+    }
+
+    if (obs.type === 'spiral') {
+      obs.life--;
+      obs.angle += obs.speed;
+      obs.radius = Math.min(obs.maxRadius, obs.radius + 0.5);
+
+      // Spawn bullets in spiral
+      if (obs.life > 30 && frameCount % 4 === 0) {
+        const bx = obs.x + Math.cos(obs.angle) * obs.radius;
+        const by = obs.y + Math.sin(obs.angle) * obs.radius;
+        const speed = 2 * gameSpeed;
+        const toPlayer = Math.atan2(pony.y - by, pony.x - bx);
+        obs.bullets.push({
+          x: bx, y: by,
+          vx: Math.cos(toPlayer) * speed,
+          vy: Math.sin(toPlayer) * speed,
+          life: 120,
+        });
+      }
+
+      // Update bullets
+      obs.bullets = obs.bullets.filter(b => {
+        b.x += b.vx;
+        b.y += b.vy;
+        b.life--;
+
+        if (pony.invincible <= 0 && dist(b.x, b.y, pony.x, pony.y) < pony.size + 5) {
+          gameOver();
+          return false;
+        }
+
+        return b.life > 0 && b.x > -20 && b.x < W + 20 && b.y > -20 && b.y < H + 20;
+      });
+
+      return obs.life > 0;
+    }
+
+    return false;
+  });
+
+  // Screen shake
+  if (shakeIntensity > 0) {
+    shakeX = (Math.random() - 0.5) * shakeIntensity;
+    shakeY = (Math.random() - 0.5) * shakeIntensity;
+    shakeIntensity *= 0.9;
+    if (shakeIntensity < 0.5) shakeIntensity = 0;
+  } else {
+    shakeX = 0;
+    shakeY = 0;
+  }
+
+  // Flash
+  if (flashAlpha > 0) flashAlpha -= 0.05;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
+
+  // Background gradient
+  const bgGrad = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * 0.7);
+  bgGrad.addColorStop(0, '#0a0015');
+  bgGrad.addColorStop(1, '#000005');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(-10, -10, W + 20, H + 20);
+
+  // Background stars
+  bgStars.forEach(s => {
+    const brightness = s.brightness * (0.5 + Math.sin(frameCount * 0.02 + s.x) * 0.5);
+    ctx.fillStyle = `rgba(255, 255, 255, ${brightness})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Grid effect (subtle)
+  ctx.strokeStyle = 'rgba(100, 0, 255, 0.05)';
+  ctx.lineWidth = 1;
+  const gridSize = 80;
+  const gridOffset = (frameCount * gameSpeed * (boosting ? 3 : 1)) % gridSize;
+  for (let x = -gridOffset; x < W; x += gridSize) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  for (let y = 0; y < H; y += gridSize) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  // Pony trail
+  if (pony.trail.length > 1) {
+    for (let i = 1; i < pony.trail.length; i++) {
+      const t = pony.trail[i];
+      const alpha = (1 - i / pony.trail.length) * 0.6;
+      const width = (1 - i / pony.trail.length) * (boosting ? 12 : 6);
+      ctx.strokeStyle = `hsla(${t.hue}, 100%, 70%, ${alpha})`;
+      ctx.shadowColor = `hsl(${t.hue}, 100%, 70%)`;
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(pony.trail[i - 1].x, pony.trail[i - 1].y);
+      ctx.lineTo(t.x, t.y);
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // Collectibles
+  collectibles.forEach(c => {
+    ctx.globalAlpha = c.glow;
+    if (c.type === 'star') drawStar(c.x, c.y, c.size, c.color);
+    else if (c.type === 'gem') drawGem(c.x, c.y, c.size, c.color);
+    else if (c.type === 'bolt') drawBolt(c.x, c.y, c.size, c.color);
+    ctx.globalAlpha = 1;
+  });
+
+  // Obstacles
+  obstacles.forEach(obs => {
+    if (obs.type === 'meteor') drawMeteor(obs);
+    if (obs.type === 'laser') drawLaser(obs);
+    if (obs.type === 'spiral') {
+      // Draw spiral center
+      ctx.fillStyle = `rgba(255, 0, 100, ${0.3 + Math.sin(frameCount * 0.1) * 0.2})`;
+      ctx.shadowColor = '#f06';
+      ctx.shadowBlur = 20;
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spiral arm indicator
+      ctx.strokeStyle = 'rgba(255, 0, 100, 0.2)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let a = 0; a < Math.PI * 4; a += 0.1) {
+        const r = (a / (Math.PI * 4)) * obs.radius;
+        const px = obs.x + Math.cos(obs.angle + a) * r;
+        const py = obs.y + Math.sin(obs.angle + a) * r;
+        if (a === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Bullets
+      ctx.shadowBlur = 10;
+      obs.bullets.forEach(b => {
+        ctx.fillStyle = '#f06';
+        ctx.shadowColor = '#f06';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.shadowBlur = 0;
+    }
+  });
+
+  // Particles
+  particles.forEach(p => {
+    const alpha = p.life / p.maxLife;
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+
+  // Draw pony
+  if (gameState === 'playing') {
+    drawPony(pony.x, pony.y);
+  }
+
+  // Flash effect
+  if (flashAlpha > 0) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+    ctx.fillRect(-10, -10, W + 20, H + 20);
+  }
+
+  ctx.restore();
+
+  // UI
+  if (gameState === 'playing') {
+    document.getElementById('score').textContent = score;
+
+    const comboEl = document.getElementById('combo');
+    if (combo > 1) {
+      comboEl.style.opacity = '1';
+      comboEl.textContent = `COMBO x${combo}`;
+      comboEl.style.fontSize = `${Math.min(36, 20 + combo * 2)}px`;
+    } else {
+      comboEl.style.opacity = '0';
+    }
+
+    // Boost energy bar
+    const speedEl = document.getElementById('speed-indicator');
+    const boostBar = '|'.repeat(Math.floor(boostEnergy / 5));
+    const emptyBar = '.'.repeat(20 - Math.floor(boostEnergy / 5));
+    speedEl.innerHTML = `BOOST [${boostBar}${emptyBar}] | SPEED: x${gameSpeed.toFixed(1)}`;
+  }
+}
+
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// Input handling
+document.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+  if (gameState === 'playing') {
+    pony.targetX = e.clientX;
+    pony.targetY = e.clientY;
+  }
+});
+
+document.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  const touch = e.touches[0];
+  if (gameState === 'playing') {
+    pony.targetX = touch.clientX;
+    pony.targetY = touch.clientY;
+  }
+}, { passive: false });
+
+document.addEventListener('mousedown', () => {
+  if (gameState === 'playing' && boostEnergy > 10) {
+    boosting = true;
+    playBoost();
+  }
+});
+
+document.addEventListener('mouseup', () => {
+  boosting = false;
+});
+
+document.addEventListener('touchstart', (e) => {
+  if (gameState === 'playing' && boostEnergy > 10) {
+    boosting = true;
+    playBoost();
+  }
+});
+
+document.addEventListener('touchend', () => {
+  boosting = false;
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (gameState === 'playing' && boostEnergy > 10) {
+      boosting = true;
+      playBoost();
+    }
+    if (gameState === 'menu') startGame();
+    if (gameState === 'over') startGame();
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') boosting = false;
+});
+
+// Custom cursor
+const cursorCanvas = document.createElement('canvas');
+cursorCanvas.width = 20;
+cursorCanvas.height = 20;
+cursorCanvas.style.position = 'fixed';
+cursorCanvas.style.pointerEvents = 'none';
+cursorCanvas.style.zIndex = '1000';
+document.body.appendChild(cursorCanvas);
+const cursorCtx = cursorCanvas.getContext('2d');
+
+function updateCursor() {
+  cursorCanvas.style.left = (mouseX - 10) + 'px';
+  cursorCanvas.style.top = (mouseY - 10) + 'px';
+  cursorCtx.clearRect(0, 0, 20, 20);
+  cursorCtx.strokeStyle = '#0ff';
+  cursorCtx.shadowColor = '#0ff';
+  cursorCtx.shadowBlur = 5;
+  cursorCtx.lineWidth = 2;
+  cursorCtx.beginPath();
+  cursorCtx.arc(10, 10, 6, 0, Math.PI * 2);
+  cursorCtx.stroke();
+  cursorCtx.beginPath();
+  cursorCtx.moveTo(10, 2);
+  cursorCtx.lineTo(10, 6);
+  cursorCtx.moveTo(10, 14);
+  cursorCtx.lineTo(10, 18);
+  cursorCtx.moveTo(2, 10);
+  cursorCtx.lineTo(6, 10);
+  cursorCtx.moveTo(14, 10);
+  cursorCtx.lineTo(18, 10);
+  cursorCtx.stroke();
+  requestAnimationFrame(updateCursor);
+}
+
+document.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+});
+
+initBgStars();
+gameLoop();
+updateCursor();
+</script>
+</body>
+</html>
